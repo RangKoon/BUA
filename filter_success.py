@@ -9,8 +9,11 @@ import json
 import re
 from pathlib import Path
 
-INPUT_PATH = "./data/ft_train.jsonl"
-OUTPUT_PATH = "./data/ft_train_success.jsonl"
+# INPUT_PATH = "./data/ft_train.jsonl"
+# OUTPUT_PATH = "./data/ft_train_success.jsonl"
+
+INPUT_PATH  = "/NHNHOME/WORKSPACE/26moe002_H/mhjin/BUA/data/homepage/ft_homepage_extended.jsonl"
+OUTPUT_PATH = "/NHNHOME/WORKSPACE/26moe002_H/mhjin/BUA/data/homepage/ft_homepage_extended_success.jsonl"
 
 
 def get_step_num(sample: dict) -> int | None:
@@ -29,7 +32,10 @@ def is_done_action(sample: dict) -> bool:
                 parsed = json.loads(msg["content"])
                 action = parsed.get("action", [])
                 if isinstance(action, list):
-                    return any("done" in a for a in action)
+                    return any(
+                        "done" in a and a["done"].get("success", False) is True
+                        for a in action
+                    )
             except Exception:
                 pass
     return False

@@ -33,16 +33,30 @@ MODEL_CONFIGS = {
     "gemini-2.5-flash-20test_v3": {
         "llm_factory": lambda: ChatGoogle(model="gemini-2.5-flash"),
     },
-    "qwen-base_v5": {
+    "qwen-base": {   # "qwen-base_v5" → "qwen-base"
         "llm_factory": lambda: ChatOpenAI(
             model="Qwen/Qwen2.5-32B-Instruct",
-            base_url=os.getenv("QWEN_BASE_URL", "http://localhost:8000/v1"),
+            base_url=os.getenv("QWEN_BASE_URL", "http://localhost:8002/v1"),
             api_key="EMPTY",
         ),
     },
-    "qwen-ft_v5": {
+    "qwen-ft-v2": {
         "llm_factory": lambda: ChatOpenAI(
-            model=os.getenv("QWEN_FT_MODEL_NAME", "/NHNHOME/WORKSPACE/26moe002_H/mhjin/BUA/output/qwen2.5-32b-cnu-merged"),
+            model=os.getenv("QWEN_FT_MODEL_NAME", "cnu-v2"),
+            base_url=os.getenv("QWEN_FT_BASE_URL", "http://localhost:8001/v1"),
+            api_key="EMPTY",
+        ),
+    },
+    "qwen-ft-v3": {
+        "llm_factory": lambda: ChatOpenAI(
+            model=os.getenv("QWEN_FT_MODEL_NAME", "cnu-v3"),
+            base_url=os.getenv("QWEN_FT_BASE_URL", "http://localhost:8001/v1"),
+            api_key="EMPTY",
+        ),
+    },
+     "qwen-ft-v4": {
+        "llm_factory": lambda: ChatOpenAI(
+            model=os.getenv("QWEN_FT_MODEL_NAME", "cnu-v4"),
             base_url=os.getenv("QWEN_FT_BASE_URL", "http://localhost:8001/v1"),
             api_key="EMPTY",
         ),
@@ -276,7 +290,7 @@ def build_task_with(user_query: str) -> str:
 
 def build_task_home(user_query: str) -> str:
     return f"""
-충남대학교 컴퓨터융합학부 홈페이지 {HOME_URL} 에서 다음 정보를 찾아줘:
+충남대학교 컴퓨터인공지능학부 홈페이지 {HOME_URL} 에서 다음 정보를 찾아줘:
 {user_query}
 """
 
@@ -327,7 +341,7 @@ async def run_query(user_query: str, llm, log_path: str, domain: str) -> tuple[s
         log_path=log_path,
         browser=browser,
         sensitive_data=sensitive_data,
-        use_vision=True,
+        use_vision=False,
         max_failures=3,
         step_timeout=30,
         extend_system_message=extend_msg,
@@ -344,7 +358,7 @@ async def run_query(user_query: str, llm, log_path: str, domain: str) -> tuple[s
 
 
 # ── 평가 실행 ────────────────────────────────────────────────
-async def run_eval(model_key: str, domain: str = "with", start: int = 0, end: int | None = None):
+async def run_eval(model_key: str, domain: str = "with", start: int = 0, end: int | None = None, round_num=None):
     cfg = DOMAIN_CONFIGS[domain]
     module = __import__(cfg["query_module"])
     queries = getattr(module, cfg["query_var"])
@@ -402,15 +416,24 @@ async def run_eval(model_key: str, domain: str = "with", start: int = 0, end: in
         if (i + 1) % 10 == 0:
             _save(all_results, safe, domain, "progress")
 
-    _save(all_results, safe, domain, "final")
+    _save(all_results, safe, domain, "final", round_num)
     _print_summary(all_results, model_key, domain)
 
 
-def _save(records: list[dict], safe: str, domain: str, suffix: str):
-    path = Path(f"./data/eval_results/{safe}_{domain}_{suffix}.json")
+# def _save(records: list[dict], safe: str, domain: str, suffix: str):
+#     path = Path(f"./data/eval_results/{safe}_{domain}_{suffix}.json")
+#     with open(path, "w", encoding="utf-8") as f:
+#         json.dump(records, f, ensure_ascii=False, indent=2)
+
+
+#round 2 ~ 5 붙이기 위해 임의로 _save 함수 변경
+def _save(records: list[dict], safe: str, domain: str, suffix: str, round_num=None):
+    if suffix == "final" and round_num:
+        path = Path(f"./data/eval_results/{safe}_{domain}_round{round_num}.json")
+    else:
+        path = Path(f"./data/eval_results/{safe}_{domain}_{suffix}.json")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(records, f, ensure_ascii=False, indent=2)
-
 
 def _print_summary(records: list[dict], model_key: str, domain: str):
     total = len(records)
@@ -430,6 +453,16 @@ def _print_summary(records: list[dict], model_key: str, domain: str):
 if __name__ == "__main__":
     valid_models = list(MODEL_CONFIGS.keys())
     valid_domains = list(DOMAIN_CONFIGS.keys())
+
+    # --round 인자 먼저 추출 및 sys.argv에서 제거
+    round_num = None
+    filtered_argv = []
+    for arg in sys.argv:
+        if arg.startswith("--round="):
+            round_num = arg.split("=")[1]
+        else:
+            filtered_argv.append(arg)
+    sys.argv = filtered_argv
 
     if len(sys.argv) < 2:
         print(f"사용법: python eval_runner_v2.py <model>[,<model2>] [domain] [start] [end]")
@@ -454,9 +487,10 @@ if __name__ == "__main__":
     start = int(sys.argv[arg_offset])     if len(sys.argv) > arg_offset     else 0
     end   = int(sys.argv[arg_offset + 1]) if len(sys.argv) > arg_offset + 1 else None
 
+
     for model in models:
         print(f"\n{'='*50}\n 시작: {model} [{domain}]\n{'='*50}")
-        asyncio.run(run_eval(model, domain, start, end))
+        asyncio.run(run_eval(model, domain, start, end, round_num))
 
 # if __name__ == "__main__":
 #     if len(sys.argv) < 2 or sys.argv[1] not in MODEL_CONFIGS:

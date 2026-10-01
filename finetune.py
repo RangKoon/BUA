@@ -33,15 +33,15 @@ class Config:
     model_name: str = "Qwen/Qwen2.5-32B-Instruct"
 
     # 데이터
-    data_path: str = "./data/homepage/ft_homepage_success.jsonl"
+    data_path: str = "./data/homepage/ft_homepage_v4.jsonl"
 
     # 출력
-    output_dir: str = "./output/qwen2.5-32b-cnu-lora"
+    output_dir: str = "./output/qwen2.5-32b-cnu-lora-v4"
 
     # LoRA 설정 (B200이라 rank 크게)
-    lora_r: int = 64
-    lora_alpha: int = 128
-    lora_dropout: float = 0.05
+    lora_r: int = 32
+    lora_alpha: int = 64
+    lora_dropout: float = 0.1
     lora_target_modules: list = field(default_factory=lambda: [
         "q_proj", "k_proj", "v_proj", "o_proj",
         "gate_proj", "up_proj", "down_proj",
@@ -58,7 +58,7 @@ class Config:
     # 저장
     save_steps: int = 50
     logging_steps: int = 10
-    eval_ratio: float = 0.05
+    eval_ratio: float = 0.1
 
 
 # ──────────────────────────────────────────
@@ -258,7 +258,7 @@ def train(cfg: Config):
         dataloader_num_workers=4,
         remove_unused_columns=False,
         gradient_checkpointing=True,
-        group_by_length=True,         # 비슷한 길이끼리 배치 → 패딩 낭비 감소
+        # group_by_length=True,         # 비슷한 길이끼리 배치 → 패딩 낭비 감소
         optim="adamw_torch_fused",    # B200에 최적화
     )
 

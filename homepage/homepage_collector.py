@@ -5,7 +5,7 @@
 용도: Qwen2.5-32B 파인튜닝용 학습 데이터 생성
 
 사용법:
-  python homepage_collector.py                      # 전체 130개
+  python homepage_collector.py                      # 전체
   python homepage_collector.py 0 50                 # 0~49번
   python homepage_collector.py 50 100               # 50~99번
 """
@@ -35,16 +35,20 @@ def build_task(user_query: str) -> str:
 [질문]
 {user_query}
 
-[지침]
+[탐색 지침]
 - 반드시 홈페이지 내 실제 페이지를 직접 탐색하여 정보를 찾아라.
 - URL을 추측하거나 임의로 생성하지 말고, 메뉴 링크를 클릭하여 이동하라.
+- 상단 메뉴(학부소개/교육/대학원/공지사항 등)를 순서대로 탐색하라.
+- 메뉴에 hover해야 하위 메뉴가 나타나는 경우가 있으니 마우스를 올려봐라.
+- 팝업이 뜨면 반드시 닫고 진행하라.
+- 게시판 조회 시 여러 페이지를 충분히 탐색하라.
 - 찾은 정보를 명확하고 구체적으로 정리하여 답변하라.
 - 페이지에 해당 정보가 없으면 "해당 정보를 찾을 수 없습니다"라고 답하라.
-- 게시판 조회 시 페이지 목록을 충분히 탐색하라.
+- 정보를 찾으면 done 액션으로 최종 답변을 반드시 제출하라.
 """
 
 
-async def run_query(user_query: str, llm, log_path: str) -> tuple[str | None, dict]:
+async def run_query(user_query: str, llm, log_path: str) -> tuple[str | None, dict, str | None]:
     browser = BrowserSession(browser_profile=BrowserProfile(headless=True))
     agent = LoggedAgent(
         task=build_task(user_query),
@@ -59,6 +63,15 @@ async def run_query(user_query: str, llm, log_path: str) -> tuple[str | None, di
     )
     history = await agent.run(max_steps=25)
 
+    # 최종 도달 URL 수집
+    final_url = None
+    try:
+        page = await browser.get_current_page()
+        if page:
+            final_url = page.url
+    except Exception:
+        pass
+
     input_tokens  = getattr(history, "total_input_tokens",  lambda: None)()
     output_tokens = getattr(history, "total_output_tokens", lambda: None)()
 
@@ -71,18 +84,18 @@ async def run_query(user_query: str, llm, log_path: str) -> tuple[str | None, di
         "output_tokens": output_tokens,
         "total_tokens": (input_tokens + output_tokens) if (input_tokens and output_tokens) else None,
     }
-    return history.final_result(), metrics
+    return history.final_result(), metrics, final_url
 
 
 async def run_batch(start: int = 0, end: int | None = None):
-    from homepage_queries import HOMEPAGE_QUERIES
+    from homepage_queries_extended import HOMEPAGE_QUERIES_EXTENDED as HOMEPAGE_QUERIES
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     (DATA_DIR / "results").mkdir(exist_ok=True)
 
     safe = MODEL_NAME.replace(":", "-").replace("/", "-")
-    log_path = str(DATA_DIR / f"training_data_{safe}.jsonl")
-    progress_path = DATA_DIR / "results" / f"{safe}_progress.json"
+    log_path = str(DATA_DIR / f"training_data_{safe}_extended.jsonl")  # 기존 파일과 구분
+    progress_path = DATA_DIR / "results" / f"{safe}_extended_progress.json"
 
     llm = ChatGoogle(model=MODEL_NAME)
 
@@ -110,10 +123,11 @@ async def run_batch(start: int = 0, end: int | None = None):
         print(f"[{i+1}/{total}] ({global_idx}) {query}")
 
         try:
-            result, metrics = await run_query(query, llm, log_path)
+            result, metrics, final_url = await run_query(query, llm, log_path)
         except Exception as e:
             metrics = {"steps": 0, "duration_seconds": 0, "success": False, "errors": [str(e)]}
             result = None
+            final_url = None
 
         step_avg = round(metrics["duration_seconds"] / metrics["steps"], 2) if metrics["steps"] else 0
         record = {
@@ -129,21 +143,23 @@ async def run_batch(start: int = 0, end: int | None = None):
             "input_tokens": metrics["input_tokens"],
             "output_tokens": metrics["output_tokens"],
             "total_tokens": metrics["total_tokens"],
+            "final_url": final_url,
             "result": result,
         }
         all_results.append(record)
 
         status = "✅" if metrics["success"] else "❌"
         token_str = f" | 토큰 {metrics['total_tokens']}개" if metrics["total_tokens"] else ""
-        print(f"  {status} {metrics['duration_seconds']}초 | {metrics['steps']}스텝 | 스텝당 {step_avg}초{token_str}")
+        url_str = f" | {final_url}" if final_url else ""
+        print(f"  {status} {metrics['duration_seconds']}초 | {metrics['steps']}스텝 | 스텝당 {step_avg}초{token_str}{url_str}")
         if result:
             print(f"  결과: {result[:80]}...")
 
         if (i + 1) % 10 == 0:
-            _save(all_results, safe, "progress")
+            _save(all_results, safe + "_extended", "progress")
             print(f"  >>> 중간 저장 완료 ({len(all_results)}개)\n")
 
-    _save(all_results, safe, "final")
+    _save(all_results, safe + "_extended", "final")
     _print_summary(all_results)
 
 
@@ -178,8 +194,8 @@ def _print_summary(records: list[dict]):
     if token_records:
         print(f" 총 사용 토큰     : {total_tokens:,}개")
         print(f" 쿼리당 평균 토큰 : {avg_tokens:,}개")
-        print(f" 130개 예상 토큰  : {avg_tokens * 130:,}개")
-    print(f" 학습 데이터 로그 : {DATA_DIR}/training_data_{MODEL_NAME}.jsonl")
+        print(f" 260개 예상 토큰  : {avg_tokens * 260:,}개")
+    print(f" 학습 데이터 로그 : {DATA_DIR}/training_data_{MODEL_NAME}_extended.jsonl")
     print(f"{'='*60}")
 
 
